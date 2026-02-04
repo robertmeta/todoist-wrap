@@ -58,9 +58,10 @@ Follow the prompts to authenticate with your Todoist account.
    (use-package todoist
      :ensure nil
      :load-path "~/path/to/todoist-wrap"
-     :commands (todoist-list-tasks todoist-today)
-     :bind (("s-T" . todoist-list-tasks)
-            ("s-t" . todoist-today)))
+     :commands (todoist-list-tasks todoist-today todoist-quick-add)
+     :bind (("M-t" . todoist-list-tasks)
+            ("s-t" . todoist-today)
+            ("s-M-t" . todoist-quick-add)))
    ```
 
 ## Usage
@@ -169,7 +170,7 @@ The spoken format:
   :init
   (setq todoist-auto-sync t)
   (setq todoist-default-filter nil)
-  :bind (("s-T" . todoist-list-tasks)
+  :bind (("M-t" . todoist-list-tasks)
          ("s-t" . todoist-today)
          ("s-M-t" . todoist-quick-add)))
 ```

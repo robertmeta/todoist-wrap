@@ -118,21 +118,21 @@ Signals an error if the command fails."
 
 (defun todoist--parse-task-line (line)
   "Parse a single task LINE from todoist output.
-Returns a plist with task data."
-  ;; TODO: Implement actual parsing based on todoist CLI output format
-  ;; This is a placeholder that will need to be refined based on actual output
+Returns a plist with task data.
+Format: ID PRIORITY [DATE] PROJECT_PATH CONTENT"
   (when (and line (not (string-empty-p line)))
-    (let* ((parts (split-string line "\t"))
-           (id (nth 0 parts))
-           (content (nth 1 parts))
-           (priority (nth 2 parts))
-           (project (nth 3 parts))
-           (due (nth 4 parts)))
-      (list :id id
-            :content content
-            :priority priority
-            :project project
-            :due due))))
+    (when (string-match
+           (concat "^\\([0-9]+\\)\\s-+"           ; ID
+                   "\\(p[1-4]\\)\\s-+"            ; Priority
+                   "\\(?:\\([0-9/]+([^)]+) [0-9:]+\\)\\s-+\\)?"  ; Optional date
+                   "\\(#[^ ]+\\)\\s-+"            ; Project path
+                   "\\(.+\\)$")                   ; Content
+           line)
+      (list :id (match-string 1 line)
+            :priority (match-string 2 line)
+            :due (match-string 3 line)
+            :project (match-string 4 line)
+            :content (match-string 5 line)))))
 
 (defun todoist--parse-task-list-output (output)
   "Parse OUTPUT from todoist list command.
@@ -148,21 +148,42 @@ Returns a list of task plists."
   "Get the task ID at point."
   (get-text-property (point) 'todoist-task-id))
 
+(defun todoist--get-projects ()
+  "Get list of all projects for completion.
+Returns list of project names without # prefix."
+  (let* ((output (todoist--run-command "projects"))
+         (lines (split-string output "\n" t))
+         (projects nil))
+    (dolist (line lines)
+      (when (string-match "^[0-9]+\\s-+#\\(.+\\)$" line)
+        (push (match-string 1 line) projects)))
+    (nreverse projects)))
+
+(defun todoist--get-labels ()
+  "Get list of all labels for completion.
+Returns list of label names without @ prefix."
+  (let* ((output (todoist--run-command "labels"))
+         (lines (split-string output "\n" t))
+         (labels nil))
+    (dolist (line lines)
+      (when (string-match "^[0-9]+\\s-+@\\(.+\\)$" line)
+        (push (match-string 1 line) labels)))
+    (nreverse labels)))
+
 ;;; Display functions
 
 (defun todoist--format-priority (priority)
   "Format PRIORITY for display."
-  (pcase priority
-    ("1" "p1")
-    ("2" "p2")
-    ("3" "p3")
-    ("4" "p4")
-    (_ "")))
+  (or priority ""))
 
 (defun todoist--format-date (date)
-  "Format DATE for display."
+  "Format DATE for display.
+Input format: 26/01/12(Mon) 00:00"
   (if (and date (not (string-empty-p date)))
-      date
+      ;; Extract just the day part: 26/01/12(Mon) -> Mon
+      (if (string-match "([^)]+)" date)
+          (substring (match-string 0 date) 1 -1)
+        date)
     ""))
 
 (defun todoist--insert-task (task)
@@ -170,19 +191,19 @@ Returns a list of task plists."
   (let* ((id (plist-get task :id))
          (content (plist-get task :content))
          (priority (todoist--format-priority (plist-get task :priority)))
-         (project (or (plist-get task :project) "Inbox"))
+         (project (or (plist-get task :project) "#Inbox"))
          (due (todoist--format-date (plist-get task :due)))
          (line-start (point))
-         (speech-text (format "%s, %s, %s project, due %s"
+         (speech-text (format "%s, %s, %s, %s"
                               content
                               priority
                               project
                               (if (string-empty-p due) "no date" due))))
-    (insert (format "%-12s  %-8s  %-15s  %-12s  %s\n"
-                    (truncate-string-to-width id 12 nil nil t)
-                    (truncate-string-to-width priority 8 nil nil t)
-                    (truncate-string-to-width project 15 nil nil t)
-                    (truncate-string-to-width due 12 nil nil t)
+    (insert (format "%-11s %-3s %-8s %-30s %s\n"
+                    (truncate-string-to-width id 11 nil nil t)
+                    (truncate-string-to-width priority 3 nil nil t)
+                    (truncate-string-to-width due 8 nil nil t)
+                    (truncate-string-to-width project 30 nil nil t)
                     content))
     (put-text-property line-start (point) 'todoist-task-id id)
     (put-text-property line-start (point) 'todoist-task-data task)
@@ -192,9 +213,9 @@ Returns a list of task plists."
   "Display TASKS in the current buffer."
   (let ((inhibit-read-only t))
     (erase-buffer)
-    (insert (format "%-12s  %-8s  %-15s  %-12s  %s\n"
-                    "ID" "PRIORITY" "PROJECT" "DUE" "TASK"))
-    (insert (make-string 80 ?-) "\n")
+    (insert (format "%-11s %-3s %-8s %-30s %s\n"
+                    "ID" "PRI" "DUE" "PROJECT" "TASK"))
+    (insert (make-string 100 ?-) "\n")
     (if tasks
         (mapc #'todoist--insert-task tasks)
       (insert "No tasks found.\n"))
@@ -222,10 +243,18 @@ Returns a list of task plists."
   "Add a new task interactively."
   (interactive)
   (let* ((content (read-string "Task: "))
-         (priority (read-string "Priority (1-4, default 4): " nil nil "4"))
-         (project (read-string "Project (optional): "))
+         (priority (completing-read "Priority: " '("1" "2" "3" "4") nil nil nil nil "4"))
+         (projects (todoist--get-projects))
+         (project (if projects
+                      (completing-read "Project (optional): " projects nil nil)
+                    (read-string "Project (optional): ")))
          (due (read-string "Due date (optional, e.g., today, tomorrow, 2026-02-15): "))
-         (labels (read-string "Labels (comma-separated, optional): "))
+         (labels-list (todoist--get-labels))
+         (labels (if labels-list
+                     (mapconcat 'identity
+                                (completing-read-multiple "Labels (optional): " labels-list nil nil)
+                                ",")
+                   (read-string "Labels (comma-separated, optional): ")))
          (args (list "add" content "-p" priority)))
     (when (run-hook-with-args-until-failure 'todoist-before-add-hook content)
       (when (not (string-empty-p project))
@@ -259,8 +288,12 @@ Returns a list of task plists."
     (if task-id
         (let* ((current-content (plist-get task :content))
                (content (read-string "New content (leave empty to keep): " current-content))
-               (priority (read-string "Priority (1-4, empty to keep): "))
-               (project (read-string "Project (empty to keep): "))
+               (priority (completing-read "Priority (1-4, empty to keep): "
+                                         '("" "1" "2" "3" "4") nil nil))
+               (projects (todoist--get-projects))
+               (project (if projects
+                           (completing-read "Project (empty to keep): " projects nil nil)
+                         (read-string "Project (empty to keep): ")))
                (due (read-string "Due date (empty to keep): "))
                (args (list "modify" task-id)))
           (when (not (string-empty-p content))

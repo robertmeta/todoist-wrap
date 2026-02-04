@@ -1,5 +1,9 @@
 # todoist.el - Emacs Interface for Todoist CLI
 
+<p align="center">
+  <img src="logo.png" alt="todoist-wrap logo" width="200">
+</p>
+
 An Emacs package providing a full-featured interface to the Todoist CLI tool, with enhanced accessibility support for Emacspeak users.
 
 ## Features

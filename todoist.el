@@ -119,20 +119,30 @@ Signals an error if the command fails."
 (defun todoist--parse-task-line (line)
   "Parse a single task LINE from todoist output.
 Returns a plist with task data.
-Format: ID PRIORITY [DATE] PROJECT_PATH CONTENT"
+Format: ID PRIORITY [DATE] PROJECT_PATH CONTENT
+The todoist CLI uses columns with multi-space separators."
   (when (and line (not (string-empty-p line)))
-    (when (string-match
-           (concat "^\\([0-9]+\\)\\s-+"           ; ID
-                   "\\(p[1-4]\\)\\s-+"            ; Priority
-                   "\\(?:\\([0-9/]+([^)]+) [0-9:]+\\)\\s-+\\)?"  ; Optional date
-                   "\\(#[^ ]+\\)\\s-+"            ; Project path
-                   "\\(.+\\)$")                   ; Content
-           line)
-      (list :id (match-string 1 line)
-            :priority (match-string 2 line)
-            :due (match-string 3 line)
-            :project (match-string 4 line)
-            :content (match-string 5 line)))))
+    ;;  First extract ID and priority (single space separated)
+    (when (string-match "^\\([0-9]+\\) \\(p[1-4]\\) +" line)
+      (let* ((id (match-string 1 line))
+             (priority (match-string 2 line))
+             (rest (substring line (match-end 0)))
+             due project content)
+        ;; Check for date (format: DD/MM/YY(Day) HH:MM)
+        (if (string-match "^\\([0-9/]+([^)]+) [0-9:]+\\) +" rest)
+            (progn
+              (setq due (match-string 1 rest))
+              (setq rest (substring rest (match-end 0))))
+          (setq due nil))
+        ;; Now match project (starts with #) and content (separated by 5+ spaces)
+        (when (string-match "^\\(#[^#]+?\\)     +\\(.+\\)$" rest)
+          (setq project (string-trim (match-string 1 rest)))
+          (setq content (string-trim (match-string 2 rest))))
+        (list :id id
+              :priority priority
+              :due due
+              :project project
+              :content content)))))
 
 (defun todoist--parse-task-list-output (output)
   "Parse OUTPUT from todoist list command.
